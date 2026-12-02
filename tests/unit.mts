@@ -205,6 +205,7 @@ check("Jenis postingan ↔ workType ujian", posts.WORK_TYPE_OF.TUGAS === "ASSIGN
 const tok = await import(src("mobile/token.ts"))
 const ver = await import(src("mobile/version.ts"))
 const pkgm = await import(src("mobile/package.ts"))
+const fcmc = await import(src("mobile/fcm-credentials.ts"))
 const MKEY = tok.deriveKey("rahasia-uji", "access-token/v1")
 const T0 = 1_800_000_000_000
 const msigned = tok.signAccessToken({ sub: "u1", fam: "f1", aat: T0 - 5000 }, MKEY, T0)
@@ -222,6 +223,27 @@ check("Versi: 1.2.10 > 1.2.9, suffix build diabaikan", ver.versionLess("1.2.9", 
 check("Versi: tanpa header / tidak sah dianggap paling lama; minimum tidak sah diabaikan", ver.versionLess(null, "1.0.0") && ver.versionLess("abc", "1.0.0") && !ver.versionLess("1.0.0", "bukan-versi"))
 const mcfg = ver.mobileConfig({ MOBILE_MIN_VERSION: "1.2.0", MOBILE_LATEST_VERSION: "x", MOBILE_MAINTENANCE: "1" })
 check("mobileConfig: dari env, versi tidak sah → null", mcfg.minVersion === "1.2.0" && mcfg.latestVersion === null && mcfg.maintenance && mcfg.storeUrl.android === null)
+const msaved = ver.mobileConfig({ MOBILE_MIN_VERSION: "1.2.0", MOBILE_MAINTENANCE: "1" }, { minVersion: "2.0.0", androidUrl: "https://play.google.com/x", iosUrl: "javascript:alert(1)", maintenance: "true", message: "  " })
+check("mobileConfig: tersimpan menggantikan env seluruhnya; URL non-http & maintenance non-boolean dibuang", msaved.minVersion === "2.0.0" && !msaved.maintenance && msaved.storeUrl.android === "https://play.google.com/x" && msaved.storeUrl.ios === null && msaved.message === null, msaved)
+check("mobileConfig: tersimpan kosong {} → semua kosong (env diabaikan)", ver.mobileConfig({ MOBILE_MIN_VERSION: "1.2.0" }, {}).minVersion === null)
+check("normalizeMobileSettings: sampah → bawaan aman", JSON.stringify(ver.normalizeMobileSettings("x")) === JSON.stringify({ minVersion: null, latestVersion: null, androidUrl: null, iosUrl: null, maintenance: false, message: null }))
+const SA = JSON.stringify({ type: "service_account", project_id: "smarttest-app", client_email: "fcm@smarttest-app.iam.gserviceaccount.com", private_key: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n" })
+const psa = fcmc.parseServiceAccount("﻿" + SA)
+check("Service account: JSON sah (BOM diabaikan)", psa.ok && psa.account.project_id === "smarttest-app" && psa.json === SA, psa)
+check(
+  "Service account: bukan JSON / tipe lain / tanpa private_key / terlalu besar → ditolak",
+  !fcmc.parseServiceAccount("{bukan json").ok &&
+    !fcmc.parseServiceAccount(JSON.stringify({ ...JSON.parse(SA), type: "authorized_user" })).ok &&
+    !fcmc.parseServiceAccount(JSON.stringify({ ...JSON.parse(SA), private_key: "x" })).ok &&
+    !fcmc.parseServiceAccount(JSON.stringify({ ...JSON.parse(SA), client_email: "orang@gmail.com" })).ok &&
+    !fcmc.parseServiceAccount(" ".repeat(10) + SA + " ".repeat(20_000) + "x").ok
+)
+const FKEY = fcmc.credentialsKey("rahasia-uji")
+const fbox = fcmc.encryptSecret(SA, FKEY)
+check("Kredensial FCM: terenkripsi, tidak memuat isi asli, dapat dibuka dengan kunci yang sama", !fbox.includes("PRIVATE") && !fbox.includes("smarttest-app") && fcmc.decryptSecret(fbox, FKEY) === SA && fcmc.encryptSecret(SA, FKEY) !== fbox)
+const ftamper = fbox.slice(0, -2) + (fbox.endsWith("A") ? "B" : "A") + fbox.slice(-1)
+check("Kredensial FCM: kunci lain / data diubah / format asing → null", fcmc.decryptSecret(fbox, fcmc.credentialsKey("rahasia-lain")) === null && fcmc.decryptSecret(ftamper, FKEY) === null && fcmc.decryptSecret("v2.a.b.c", FKEY) === null && fcmc.decryptSecret("", FKEY) === null)
+check("Kredensial FCM: kunci berbeda dari kunci token", !FKEY.equals(tok.deriveKey("rahasia-uji", "access-token/v1")) && fcmc.credentialsFingerprint(SA) === fcmc.credentialsFingerprint(SA) && fcmc.credentialsFingerprint(SA).length === 16)
 const PKG_KEY = tok.deriveKey("rahasia-uji", "exam-package/v1")
 const pq = [
   { id: "q1", type: "MULTIPLE_CHOICE", prompt: "Ibukota?", options: [{ id: "a", text: "Jakarta" }], points: 1 },

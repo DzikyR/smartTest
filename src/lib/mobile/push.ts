@@ -1,6 +1,6 @@
 import "server-only"
-import { readFileSync } from "node:fs"
 import { db } from "@/lib/db"
+import { getFcmCredentials } from "./settings"
 
 /**
  * Notifikasi aplikasi mobile lewat Firebase Cloud Messaging (FCM) Topics.
@@ -9,29 +9,64 @@ import { db } from "@/lib/db"
  * = SATU permintaan ke FCM, berapa pun jumlah siswanya. Langganan topik dilakukan
  * SERVER (bukan aplikasi), sehingga siswa tidak bisa ikut topik kelas lain.
  *
- * Aktif bila FCM_CREDENTIALS berisi path berkas service account JSON (Firebase Console →
- * Project settings → Service accounts). Kosong = semua fungsi di sini tidak melakukan apa-apa.
+ * Aktif bila kredensial service account Firebase tersedia: diunggah Super Admin (Kontrol Fitur →
+ * Aplikasi mobile) atau lewat env FCM_CREDENTIALS. Tanpa kredensial = semua fungsi di sini tidak
+ * melakukan apa-apa.
  */
 
-const PREFIX = (process.env.FCM_TOPIC_PREFIX || "smarttest").replace(/[^A-Za-z0-9_-]/g, "")
+export const TOPIC_PREFIX = (process.env.FCM_TOPIC_PREFIX || "smarttest").replace(/[^A-Za-z0-9_-]/g, "")
+const PREFIX = TOPIC_PREFIX
 
-export const pushEnabled = () => !!process.env.FCM_CREDENTIALS
+export const pushEnabled = async () => !!(await getFcmCredentials())
 
 export const classTopic = (groupId: string) => `${PREFIX}_class_${groupId}`
 
 type Messaging = import("firebase-admin/messaging").Messaging
-const store = globalThis as unknown as { __fcm?: Promise<Messaging> }
+const store = globalThis as unknown as { __fcm?: { fingerprint: string; client: Promise<Messaging> } }
 
-/** Klien FCM dimuat saat pertama dibutuhkan (firebase-admin tidak ikut dimuat bila FCM tidak dipakai). */
-function messaging(): Promise<Messaging> {
-  store.__fcm ??= (async () => {
-    const { initializeApp, getApps, cert } = await import("firebase-admin/app")
-    const { getMessaging } = await import("firebase-admin/messaging")
-    const app = getApps().find((a) => a.name === "smarttest") ?? initializeApp({ credential: cert(JSON.parse(readFileSync(process.env.FCM_CREDENTIALS!, "utf8"))) }, "smarttest")
-    return getMessaging(app)
-  })()
-  store.__fcm.catch(() => (store.__fcm = undefined))
-  return store.__fcm
+async function clientFor(json: string, appName: string) {
+  const { initializeApp, getApps, cert } = await import("firebase-admin/app")
+  const { getMessaging } = await import("firebase-admin/messaging")
+  const app = getApps().find((a) => a.name === appName) ?? initializeApp({ credential: cert(JSON.parse(json)) }, appName)
+  return { app, fcm: getMessaging(app) }
+}
+
+/**
+ * Klien FCM dimuat saat pertama dibutuhkan (firebase-admin tidak ikut dimuat bila FCM tidak dipakai).
+ * Kredensial diganti Super Admin → sidik jari berubah → klien baru, tanpa restart server.
+ */
+async function messaging(): Promise<Messaging | null> {
+  const creds = await getFcmCredentials()
+  if (!creds) return null
+  if (store.__fcm?.fingerprint !== creds.fingerprint) {
+    const client = clientFor(creds.json, `smarttest-${creds.fingerprint}`).then((c) => c.fcm)
+    const entry = { fingerprint: creds.fingerprint, client }
+    store.__fcm = entry
+    client.catch(() => {
+      if (store.__fcm === entry) store.__fcm = undefined
+    })
+  }
+  return store.__fcm!.client
+}
+
+/**
+ * Uji kredensial ke server Firebase tanpa mengirim notifikasi apa pun (dry run).
+ * Mengembalikan pesan error bila ditolak, atau null bila berhasil.
+ */
+export async function verifyFcmCredentials(json: string): Promise<string | null> {
+  const { deleteApp } = await import("firebase-admin/app")
+  let app: import("firebase-admin/app").App | null = null
+  try {
+    const c = await clientFor(json, `smarttest-verify-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+    app = c.app
+    await c.fcm.send({ topic: `${PREFIX}_uji_koneksi`, notification: { title: "Uji koneksi SmartTest" } }, true)
+    return null
+  } catch (e) {
+    const err = e as { code?: string; message?: string }
+    return [err.code, err.message].filter(Boolean).join(": ").slice(0, 300) || "Kesalahan tidak dikenal"
+  } finally {
+    if (app) await deleteApp(app).catch(() => {})
+  }
 }
 
 /** Topik yang seharusnya diikuti pengguna: kelas tempat ia anggota aktif (siswa atau co-teacher) dan kelas miliknya. */
@@ -60,25 +95,35 @@ export async function syncDevicePush(opts: { userId: string; deviceId: string; p
   if (row?.fcmToken && row.fcmToken !== opts.fcmToken) await unsubscribeAll(row.fcmToken, row.topics)
   const current = row?.fcmToken === opts.fcmToken ? row.topics : []
 
+  // Kegagalan FCM (kredensial ditolak, jaringan) tidak menggagalkan pendaftaran token:
+  // topik dicoba lagi saat aplikasi dibuka berikutnya.
   let topics: string[] = []
-  if (pushEnabled()) {
+  let enabled = false
+  try {
     const fcm = await messaging()
-    const add = wanted.filter((t) => !current.includes(t))
-    const remove = current.filter((t) => !wanted.includes(t))
-    await Promise.all([...add.map((t) => fcm.subscribeToTopic(opts.fcmToken, t)), ...remove.map((t) => fcm.unsubscribeFromTopic(opts.fcmToken, t))])
-    topics = wanted
+    if (fcm) {
+      const add = wanted.filter((t) => !current.includes(t))
+      const remove = current.filter((t) => !wanted.includes(t))
+      await Promise.all([...add.map((t) => fcm.subscribeToTopic(opts.fcmToken, t)), ...remove.map((t) => fcm.unsubscribeFromTopic(opts.fcmToken, t))])
+      topics = wanted
+      enabled = true
+    }
+  } catch (e) {
+    console.error("[fcm] gagal menyamakan langganan topik", opts.userId, e)
+    topics = current // catatan langganan lama tetap, agar bisa dilepas nanti
   }
   await db.mobileDevice.upsert({
     where: { userId_deviceId: { userId: opts.userId, deviceId: opts.deviceId } },
     create: { userId: opts.userId, deviceId: opts.deviceId, platform: opts.platform, appVersion: opts.appVersion, fcmToken: opts.fcmToken, topics },
     update: { platform: opts.platform, appVersion: opts.appVersion, fcmToken: opts.fcmToken, topics },
   })
-  return { enabled: pushEnabled(), topics }
+  return { enabled, topics }
 }
 
 async function unsubscribeAll(token: string, topics: string[]) {
-  if (!pushEnabled() || topics.length === 0) return
-  const fcm = await messaging()
+  if (topics.length === 0) return
+  const fcm = await messaging().catch(() => null)
+  if (!fcm) return
   await Promise.allSettled(topics.map((t) => fcm.unsubscribeFromTopic(token, t)))
 }
 
@@ -99,9 +144,9 @@ const KIND_LABEL: Record<ClassNotice["kind"], string> = { MATERI: "Materi baru",
  * kegagalan FCM tidak boleh menggagalkan posting pengajar (hanya dicatat di log server).
  */
 export async function notifyClass(notice: ClassNotice) {
-  if (!pushEnabled()) return
   try {
     const fcm = await messaging()
+    if (!fcm) return
     await fcm.send({
       topic: classTopic(notice.groupId),
       notification: { title: `${KIND_LABEL[notice.kind]} · ${notice.className}`.slice(0, 120), body: notice.title.slice(0, 200) },
@@ -120,7 +165,7 @@ export async function notifyClass(notice: ClassNotice) {
  * terlihat mahasiswa (draf, atau menautkan ujian yang belum terbit) dilewati.
  */
 export async function notifyPublishedPosts(materialIds: string[]) {
-  if (!pushEnabled() || materialIds.length === 0) return
+  if (materialIds.length === 0 || !(await pushEnabled())) return
   const rows = await db.material.findMany({
     where: { id: { in: materialIds }, status: "PUBLISHED" },
     select: { id: true, kind: true, title: true, groupId: true, examId: true, group: { select: { name: true, archivedAt: true } }, exam: { select: { publishedAt: true } } },

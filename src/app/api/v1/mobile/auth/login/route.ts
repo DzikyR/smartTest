@@ -13,7 +13,7 @@ const schema = z.object({ identifier: z.string().trim().min(1).max(254), passwor
  * Aturan login sama persis dengan web (src/lib/auth/credentials.ts).
  */
 export async function POST(request: Request) {
-  const gate = versionGate(request)
+  const gate = await versionGate(request)
   if (gate) return gate
   const device = deviceHeaders(request)
   if (!device.deviceId || !device.platform) return error(400, "DEVICE_REQUIRED", "Header X-Device-Id dan X-Platform wajib diisi.")

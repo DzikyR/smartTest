@@ -41,16 +41,19 @@ export function normalizeSettings(raw: unknown): NetworkSettings {
   return { networks, multiplier }
 }
 
-// Cache di memori proses (dibaca di setiap login/gabung). Disimpan → dihapus seketika
-// di proses ini; proses lain (bila ada) paling lama basi TTL.
+// Cache di memori proses (dibaca di setiap login/gabung). Disimpan di globalThis: Next
+// memaketkan route handler & server action terpisah, variabel modul tidak dibagi.
+// Disimpan → dihapus seketika di proses ini; proses lain (bila ada) paling lama basi TTL.
 const TTL_MS = 30_000
-let cached: { at: number; settings: NetworkSettings; nets: Network[] } | null = null
+type Loaded = { at: number; settings: NetworkSettings; nets: Network[] }
+const store = globalThis as unknown as { __networkSettings?: Loaded | null }
 
 export function invalidateNetworkSettings() {
-  cached = null
+  store.__networkSettings = null
 }
 
 async function load() {
+  const cached = store.__networkSettings
   if (cached && Date.now() - cached.at < TTL_MS) return cached
   let settings = DEFAULT_NETWORK_SETTINGS
   try {
@@ -61,8 +64,9 @@ async function load() {
     console.error("[network] gagal memuat jaringan tepercaya", e)
     return { at: 0, settings, nets: [] }
   }
-  cached = { at: Date.now(), settings, nets: settings.networks.map((n) => parseNetwork(n)!) }
-  return cached
+  const loaded: Loaded = { at: Date.now(), settings, nets: settings.networks.map((n) => parseNetwork(n)!) }
+  store.__networkSettings = loaded
+  return loaded
 }
 
 export async function getNetworkSettings() {

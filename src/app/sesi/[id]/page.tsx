@@ -5,8 +5,7 @@ import { notFound } from "next/navigation"
 import { Clock, FileQuestion, Hourglass, PauseCircle, ShieldCheck, UserRound } from "lucide-react"
 import { db } from "@/lib/db"
 import { requireRole } from "@/lib/auth/dal"
-import { examWindow } from "@/lib/data/access"
-import { sessionWindow } from "@/lib/sessions/access"
+import { lobbyState } from "@/lib/sessions/lobby"
 import { examRules } from "@/lib/exam/rules"
 import { examLabel } from "@/lib/labels"
 import { formatDateTime } from "@/lib/format"
@@ -64,11 +63,7 @@ async function Lobby({ params }: { params: PageProps<"/sesi/[id]">["params"] }) 
   const exam = s.exam
   const attempt = await db.attempt.findFirst({ where: { examId: exam.id, userId: user.id }, orderBy: { attemptNo: "desc" }, select: { status: true } })
 
-  const sw = sessionWindow(s)
-  const ew = examWindow(exam)
-  // Waktu mulai efektif: yang paling akhir antara pembukaan sesi dan jadwal ujian.
-  const startsAt = [s.opensAt, exam.startAt].filter((d): d is Date => !!d && d > new Date()).sort((a, b) => b.getTime() - a.getTime())[0] ?? null
-  const state = attempt?.status === "IN_PROGRESS" ? "running" : attempt ? "done" : sw === "stopped" ? "stopped" : sw === "closed" || ew === "closed" ? "closed" : sw === "upcoming" || ew === "upcoming" ? "waiting" : "open"
+  const { state, startsAt } = lobbyState({ session: s, exam, attemptStatus: attempt?.status ?? null })
 
   return (
     <>
@@ -98,7 +93,7 @@ async function Lobby({ params }: { params: PageProps<"/sesi/[id]">["params"] }) 
             <>
               <Hourglass className="size-8 text-primary" aria-hidden />
               <p className="font-semibold">Ujian dimulai dalam</p>
-              <LobbyCountdown target={startsAt?.getTime() ?? null} />
+              <LobbyCountdown sessionId={s.id} state={state} target={startsAt?.getTime() ?? null} />
               {startsAt && <p className="text-sm text-muted-foreground">{formatDateTime(startsAt)} WIB · halaman diperbarui otomatis</p>}
             </>
           )}
@@ -107,7 +102,7 @@ async function Lobby({ params }: { params: PageProps<"/sesi/[id]">["params"] }) 
               <PauseCircle className="size-8 text-tint-orange-fg" aria-hidden />
               <p className="font-semibold">Sesi sedang dihentikan penyelenggara</p>
               <p className="text-sm text-muted-foreground">Tetap di halaman ini — tombol mulai muncul otomatis saat sesi dilanjutkan.</p>
-              <LobbyCountdown target={null} />
+              <LobbyCountdown sessionId={s.id} state={state} target={null} />
             </>
           )}
           {state === "open" && (

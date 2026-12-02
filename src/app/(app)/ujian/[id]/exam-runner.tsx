@@ -24,6 +24,7 @@ import { toast } from "sonner"
 import type { ActionResult } from "@/lib/action-result"
 import type { QuizAnswers } from "@/lib/exam/grading"
 import type { ExamRule } from "@/lib/exam/rules"
+import { classifySubmit, retryDelayMs, SUBMIT_RETRY } from "@/lib/exam/submit-retry"
 import { cn } from "@/lib/utils"
 import { ExamRulesList } from "@/components/exam/exam-rules"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -174,7 +175,15 @@ export function ExamRunner({
     if (submitted.current || !dirty.current) return
     dirty.current = false
     setSave({ kind: "saving" })
-    const result = await saveAction(latest.current.answers, latest.current.flagged, leaves.current, sebJsHash())
+    let result: Awaited<ReturnType<typeof saveAction>>
+    try {
+      result = await saveAction(latest.current.answers, latest.current.flagged, leaves.current, sebJsHash())
+    } catch {
+      // Koneksi putus / server sibuk: jawaban tetap di perangkat, simpan berkala mencoba lagi.
+      dirty.current = true
+      setSave({ kind: "error", message: "Koneksi terputus. Jawaban tersimpan di perangkat dan dikirim ulang otomatis." })
+      return
+    }
     if (result.ok && result.data?.terminated) {
       submitted.current = true
       try {
@@ -320,36 +329,93 @@ export function ExamRunner({
     scheduleSave()
   }
 
+  // Percobaan ulang pengumpulan yang sedang menunggu jeda (null = tidak ada).
+  const retry = useRef<{ timer: ReturnType<typeof setTimeout>; run: () => void } | null>(null)
+  useEffect(() => () => clearTimeout(retry.current?.timer), [])
+
   const submit = useCallback(
     (auto = false) => {
+      // Sedang menunggu jeda coba ulang & peserta menekan Kumpulkan lagi → kirim sekarang.
+      if (retry.current) {
+        const { timer, run } = retry.current
+        clearTimeout(timer)
+        retry.current = null
+        run()
+        return
+      }
       if (submitted.current) return
       submitted.current = true
       if (debounce.current) clearTimeout(debounce.current)
-      startTransition(async () => {
-        const result = await submitAction(latest.current.answers, latest.current.flagged, sebJsHash())
-        if (!result.ok) {
-          submitted.current = false
-          setError(result.error)
-          toast.error(result.error)
-          return
-        }
+
+      const done = (message: string) => {
         try {
           localStorage.removeItem(storageKey(attemptId))
         } catch {}
+        setError(null)
         setConfirming(false)
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
-        toast.success(auto ? `Waktu habis — jawaban dikumpulkan otomatis. ${result.message ?? ""}` : (result.message ?? "Ujian terkumpul."))
+        toast.success(message)
         router.refresh()
-      })
+      }
+
+      const attempt = (n: number) =>
+        startTransition(async () => {
+          let result: Awaited<ReturnType<typeof submitAction>> | "thrown"
+          try {
+            result = await submitAction(latest.current.answers, latest.current.flagged, sebJsHash())
+          } catch {
+            result = "thrown"
+          }
+          const outcome = classifySubmit(result)
+          if (outcome === "ok" && result !== "thrown" && result.ok) {
+            done(auto ? `Waktu habis — jawaban dikumpulkan otomatis. ${result.message ?? ""}` : (result.message ?? "Ujian terkumpul."))
+            return
+          }
+          if (outcome === "finished") {
+            done("Ujian sudah terkumpul.")
+            return
+          }
+          if (outcome === "retry" && n < SUBMIT_RETRY.max) {
+            const wait = retryDelayMs(n)
+            const run = () => attempt(n + 1)
+            retry.current = {
+              run,
+              timer: setTimeout(() => {
+                retry.current = null
+                run()
+              }, wait),
+            }
+            setError(`Gagal mengirim (koneksi terputus atau server sibuk). Mencoba lagi otomatis dalam ${Math.ceil(wait / 1000)} detik — jangan tutup halaman ini. Jawaban tetap tersimpan di perangkat.`)
+            return
+          }
+          submitted.current = false
+          const message =
+            result === "thrown" || outcome === "retry"
+              ? "Belum berhasil mengirim. Periksa koneksi lalu tekan Kumpulkan lagi — jawaban tetap tersimpan di perangkat."
+              : result.ok
+                ? "Terjadi kesalahan."
+                : result.error
+          setError(message)
+          toast.error(message)
+        })
+
+      attempt(0)
     },
     [router, attemptId, submitAction]
   )
 
+  // Kumpul otomatis SEKALI per batas waktu: kegagalan ditangani coba ulang berjeda di submit(),
+  // bukan dipanggil ulang tiap detik (ratusan peserta serentak = beban puncak).
+  const autoSubmitted = useRef(false)
   useEffect(() => {
+    autoSubmitted.current = false // batas waktu berubah (tambahan waktu dari pengawas)
     const tick = () => {
       const left = Math.max(0, Math.round((deadline - Date.now()) / 1000))
       setRemaining(left)
-      if (left === 0) submit(true)
+      if (left === 0 && !autoSubmitted.current) {
+        autoSubmitted.current = true
+        submit(true)
+      }
     }
     tick()
     const timer = setInterval(tick, 1000)
@@ -606,7 +672,7 @@ export function ExamRunner({
       </div>
 
       {error && (
-        <Alert variant="destructive">
+        <Alert variant="destructive" role="alert">
           <AlertCircle aria-hidden />
           <AlertDescription>{error}</AlertDescription>
         </Alert>
@@ -648,6 +714,7 @@ export function ExamRunner({
               Masih ada soal yang kosong atau ditandai ragu-ragu. Periksa kembali lewat panel nomor soal bila waktu masih cukup.
             </p>
           )}
+          {error && <p className="rounded-xl bg-destructive/10 p-2.5 text-xs text-destructive">{error}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirming(false)} disabled={pending}>
               Periksa lagi

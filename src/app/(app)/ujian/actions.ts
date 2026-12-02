@@ -13,6 +13,7 @@ import { bindDevice, checkExamEnvironment, deviceState, OTHER_DEVICE } from "@/l
 import type { QuizAnswers } from "@/lib/exam/grading"
 import { examQuestionIds } from "@/lib/exam/question-cache"
 import { beginAttempt } from "@/lib/exam/start"
+import { SUBMIT_MSG } from "@/lib/exam/submit-retry"
 
 const NOT_FOUND = "Ujian tidak ditemukan atau tidak ditujukan untuk Anda."
 
@@ -74,7 +75,7 @@ export async function saveProgress(
   const user = await requireRole("PESERTA")
   if (!rateLimit(`autosave:${user.id}`, 60, 60_000).ok) return fail("Terlalu sering menyimpan. Jawaban tetap tersimpan di perangkat.")
   const found = await ownRunning(user, attemptId)
-  if (!found) return fail("Ujian tidak ditemukan atau sudah dikumpulkan.")
+  if (!found) return fail(SUBMIT_MSG.gone)
   const denied = await guard(found, sebHash)
   if (denied) return fail(denied)
   const { attempt, exam } = found
@@ -91,7 +92,7 @@ export async function saveProgress(
     where: { id: attempt.id, status: "IN_PROGRESS" },
     data: { answers: sanitizeAnswers(answers.data, valid), flagged: flagged.data.filter((id) => valid.has(id)), leaveCount: leaves, lastSavedAt: savedAt },
   })
-  if (updated.count === 0) return fail("Ujian sudah dikumpulkan.")
+  if (updated.count === 0) return fail(SUBMIT_MSG.done)
 
   if (exam.maxLeaves && leaves >= exam.maxLeaves) {
     await finalizeAttempt({ attemptId: attempt.id, exam, actorId: user.id, autoReason: "LEAVE_LIMIT" })
@@ -105,9 +106,9 @@ export async function saveProgress(
 
 export async function submitExam(attemptId: string, rawAnswers: QuizAnswers, rawFlagged: string[] = [], sebHash?: string): Promise<ActionResult<{ score: number | null }>> {
   const user = await requireRole("PESERTA")
-  if (throttled(user)) return fail("Terlalu banyak pengiriman. Coba lagi sebentar lagi.")
+  if (throttled(user)) return fail(SUBMIT_MSG.throttled)
   const found = await ownRunning(user, attemptId)
-  if (!found) return fail("Ujian tidak ditemukan atau sudah dikumpulkan.")
+  if (!found) return fail(SUBMIT_MSG.gone)
   const denied = await guard(found, sebHash)
   if (denied) return fail(denied)
   const parsed = answersSchema.safeParse(rawAnswers)
@@ -115,7 +116,7 @@ export async function submitExam(attemptId: string, rawAnswers: QuizAnswers, raw
   const flagged = flaggedSchema.safeParse(rawFlagged)
 
   const result = await finalizeAttempt({ attemptId, exam: found.exam, answers: parsed.data, flagged: flagged.success ? flagged.data : [], actorId: user.id })
-  if (!result) return fail("Ujian sudah dikumpulkan.")
+  if (!result) return fail(SUBMIT_MSG.done)
   refresh()
   const score = found.exam.showScore ? result.score : null
   if (result.late) return ok("Waktu habis — yang dinilai adalah jawaban tersimpan sebelum batas waktu.", { score })

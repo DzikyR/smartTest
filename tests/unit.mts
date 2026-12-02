@@ -9,9 +9,26 @@ const { examRules, parseCustomRules, customRulesError } = await import(src("exam
 const { autoGradeQuiz, quizPercent } = await import(src("exam/grading.ts"))
 const { reopenedStartedAt } = await import(src("exam/reopen.ts"))
 const cidr = await import(src("network/cidr.ts"))
+const sret = await import(src("exam/submit-retry.ts"))
 
 let pass = 0, fail = 0
 const check = (n: string, ok: boolean, x: unknown = "") => { ok ? pass++ : fail++; console.log(`${ok ? "PASS" : "FAIL"}  ${n}${!ok ? "  — " + JSON.stringify(x) : ""}`) }
+
+// ---- Pengumpulan ujian: klasifikasi hasil & jeda coba ulang ----
+check(
+  "classifySubmit: ok / sudah terkumpul / sibuk & koneksi putus / ditolak",
+  sret.classifySubmit({ ok: true }) === "ok" &&
+    sret.classifySubmit({ ok: false, error: sret.SUBMIT_MSG.done }) === "finished" &&
+    sret.classifySubmit({ ok: false, error: sret.SUBMIT_MSG.gone }) === "finished" &&
+    sret.classifySubmit({ ok: false, error: sret.SUBMIT_MSG.throttled }) === "retry" &&
+    sret.classifySubmit("thrown") === "retry" &&
+    sret.classifySubmit(undefined) === "retry" &&
+    sret.classifySubmit({ ok: false, error: "Akses hanya dari jaringan kampus." }) === "stop"
+)
+const delays = [0, 1, 2, 3, 4, 9].map((n) => [sret.retryDelayMs(n, 0), sret.retryDelayMs(n, 1)])
+check("retryDelayMs: membesar 1–2, 2–4, 4–8, 8–16 dtk, lalu tertahan 15–30 dtk", JSON.stringify(delays) === JSON.stringify([[1000, 2000], [2000, 4000], [4000, 8000], [8000, 16000], [15000, 30000], [15000, 30000]]), delays)
+const spread = new Set(Array.from({ length: 50 }, () => sret.retryDelayMs(2)))
+check("retryDelayMs: acak (peserta tidak mencoba ulang serentak) & dalam rentang", spread.size > 10 && [...spread].every((d) => d >= 4000 && d <= 8000))
 
 // ---- Impor teks: mode bernomor (Word) & campuran ----
 const word = "Templat Soal SmartTest\n\nPetunjuk: hapus bagian ini\n\n1. Ibukota Indonesia adalah ...\n\nA. Bandung\n\n*B. Jakarta\n\nC. Surabaya\n\nKesulitan: Mudah\n\n2. Jelaskan konsep rekursi\n\ndengan contoh singkat.\n\nPoin: 10\n\n3. Python case-sensitive.\n\nKunci: Benar"

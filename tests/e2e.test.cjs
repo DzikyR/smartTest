@@ -858,6 +858,11 @@ const K = "ujian-kelola/actions", B = "bank-soal/actions", P = "(app)/ujian/acti
     const lobbyWait = await html(p6, `/sesi/${ses.id}`)
     check("Ruang tunggu: hitung mundur, tanpa menu kelas; ujian muncul di Ujian Saya", lobbyWait.includes("Ujian dimulai dalam") && !lobbyWait.includes('href="/kelas"') && (await html(p6, "/ujian")).includes(PUB.title))
     check("Bukan peserta sesi: ruang tunggu & ujian tidak terlihat", !(await html(p8, `/sesi/${ses.id}`)).includes(PUB.title) && !(await html(p8, "/ujian")).includes(PUB.title))
+    const lobbyApi = async (jar) => { const x = await get(jar, `/api/v1/sesi/${ses.id}/status`); return { http: x.status, cc: x.headers.get("cache-control"), ...(await x.json().catch(() => ({}))) } }
+    let ls = await lobbyApi(p6)
+    const lsGuest = await (await fetch(`${BASE}/api/v1/sesi/${ses.id}/status`)).status
+    check("Status ruang tunggu (ringan): peserta menunggu → waiting + startsAt, no-store", ls.http === 200 && ls.state === "waiting" && typeof ls.startsAt === "number" && ls.startsAt > Date.now() && ls.cc === "no-store", JSON.stringify(ls))
+    check("Status ruang tunggu: bukan peserta 404, pengajar 403, tanpa login 401", (await lobbyApi(p8)).http === 404 && (await lobbyApi(rina)).http === 403 && lsGuest === 401)
     r = await act(p6, T(pub.id), P, "startExam", [pub.id, PREV, form({})])
     check("Mulai sebelum sesi dibuka → ditolak di server", r?.ok === false && /belum dibuka/.test(r.error), JSON.stringify(r))
     r = await join(p8, scode)
@@ -865,6 +870,8 @@ const K = "ujian-kelola/actions", B = "bank-soal/actions", P = "(app)/ujian/acti
 
     r = await act(rina, `/ujian-kelola/${pub.id}`, SS, "updateSession", [ses.id, PREV, form({ name: "E2E Gelombang 1", opensAt: wib(Date.now() - 60_000), capacity: "" })])
     check("Ruang tunggu berubah menjadi tombol masuk saat sesi dibuka", r?.ok && (await html(p6, `/sesi/${ses.id}`)).includes("Masuk ruang ujian"), JSON.stringify(r))
+    ls = await lobbyApi(p6)
+    check("Status ruang tunggu mengikuti: sesi dibuka → open, startsAt null", ls.state === "open" && ls.startsAt === null, JSON.stringify(ls))
     r = await act(p6, T(pub.id), P, "startExam", [pub.id, PREV, form({})])
     check("Mulai saat sesi dibuka → percobaan tercatat dengan sesinya", r?.ok && (await one(`select "sessionId" from attempts where "examId"=$1`, [pub.id]))?.sessionId === ses.id, JSON.stringify(r))
     check("Kuota dilepas → peserta berikutnya bisa masuk", (await join(p8, scode))?.ok === true)
@@ -872,6 +879,7 @@ const K = "ujian-kelola/actions", B = "bank-soal/actions", P = "(app)/ujian/acti
     await act(rina, `/ujian-kelola/${pub.id}`, SS, "setSessionActive", [ses.id, false])
     r = await act(p8, T(pub.id), P, "startExam", [pub.id, PREV, form({})])
     check("Sesi dihentikan pengawas → tidak bisa mulai & ruang tunggu memberi tahu", r?.ok === false && /dihentikan/.test(r.error) && (await html(p8, `/sesi/${ses.id}`)).includes("dihentikan"), JSON.stringify(r))
+    check("Status ruang tunggu: dihentikan → stopped; yang sudah mulai → running", (await lobbyApi(p8)).state === "stopped" && (await lobbyApi(p6)).state === "running")
     await act(rina, `/ujian-kelola/${pub.id}`, SS, "setSessionActive", [ses.id, true])
     const p8Id = (await one(`select id from users where username='2401008'`)).id
     check("IDOR: pengajar lain mengeluarkan peserta sesi → ditolak", (await act(budi, `/ujian-kelola/${pub.id}`, SS, "removeSessionParticipant", [ses.id, p8Id]))?.ok === false)

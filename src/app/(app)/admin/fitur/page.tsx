@@ -12,6 +12,9 @@ import { TrustedNetworks } from "./trusted-networks"
 import { headers } from "next/headers"
 import { clientIp } from "@/lib/rate-limit"
 import { getNetworkSettings, IP_LIMITS, isTrustedIp } from "@/lib/network/trusted"
+import { getMobileSettingsState } from "@/lib/mobile/settings"
+import { TOPIC_PREFIX } from "@/lib/mobile/push"
+import { MobileSettingsCard } from "./mobile-settings"
 
 export const metadata: Metadata = { title: "Kontrol Fitur" }
 
@@ -25,7 +28,7 @@ export default async function FeaturesPage() {
     db.siteSetting.findUnique({ where: { key: "auth" }, select: { value: true } }),
   ])
   const ip = clientIp(await headers())
-  const [network, ipTrusted] = await Promise.all([getNetworkSettings(), isTrustedIp(ip)])
+  const [network, ipTrusted, mobile] = await Promise.all([getNetworkSettings(), isTrustedIp(ip), getMobileSettingsState()])
   const limits = Object.values(IP_LIMITS).map((l) => ({ label: l.label, base: l.base, minutes: l.windowMs / 60_000 }))
   const labels = roleLabels(t)
   // Nilai tersimpan (bukan efektif): saklar Google tetap ingat pilihan walau kredensial belum diisi.
@@ -54,6 +57,7 @@ export default async function FeaturesPage() {
       />
       <PublicAccess settings={{ registrationOpen: auth.registrationOpen, googleLogin: savedGoogle }} googleConfigured={googleConfigured()} />
       <TrustedNetworks networks={network.networks} multiplier={network.multiplier} currentIp={ip} currentTrusted={ipTrusted} limits={limits} />
+      <MobileSettingsCard config={mobile.config} saved={mobile.saved} fcm={mobile.fcm} topicPrefix={TOPIC_PREFIX} />
       <FeatureMatrix rows={rows} runningAttempts={runningAttempts} />
     </div>
   )

@@ -1,5 +1,5 @@
 import { connection } from "next/server"
-import { mobileConfig } from "@/lib/mobile/version"
+import { getMobileConfig } from "@/lib/mobile/settings"
 import { json } from "@/lib/mobile/http"
 
 /**
@@ -9,5 +9,5 @@ import { json } from "@/lib/mobile/http"
  */
 export async function GET() {
   await connection()
-  return json({ ...mobileConfig(), now: Date.now() })
+  return json({ ...(await getMobileConfig()), now: Date.now() })
 }

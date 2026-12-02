@@ -110,7 +110,10 @@ Lampiran `type`: `FILE` (`url` = `/api/v1/mobile/files/{id}`), `LINK`, `YOUTUBE`
 
 Notifikasi dikirim otomatis saat pengajar **pertama kali menerbitkan** postingan (Materi, Tugas, Tugas Kuis,
 Pertanyaan) — satu permintaan FCM per kelas. Data: `{ type: "MATERI"|"TUGAS"|"TUGAS_KUIS"|"PERTANYAAN", groupId, materialId, examId? }`.
-Aktif bila `FCM_CREDENTIALS` diisi; tanpa itu API tetap berjalan.
+Aktif bila kredensial Firebase tersedia: diunggah Super Admin di **Kontrol Fitur → Aplikasi mobile** (disimpan
+terenkripsi dengan `AUTH_SECRET`, didahulukan) atau env `FCM_CREDENTIALS`; tanpa itu API tetap berjalan. Versi
+minimum/terbaru, tautan toko, dan mode perawatan juga diatur di kartu yang sama (berlaku seketika; env `MOBILE_*`
+hanya dipakai selama belum pernah disimpan dari sana).
 
 ## Pengamanan
 

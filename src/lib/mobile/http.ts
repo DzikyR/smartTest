@@ -3,7 +3,8 @@ import type { z } from "zod"
 import type { Role } from "@/lib/auth/roles"
 import { rateLimit } from "@/lib/rate-limit"
 import { mobileUserFrom, type MobileUser } from "./session"
-import { mobileConfig, versionLess } from "./version"
+import { getMobileConfig } from "./settings"
+import { versionLess } from "./version"
 
 /**
  * Kerangka Route Handler /api/v1/mobile/*: JSON ringkas, kode error stabil (untuk
@@ -44,9 +45,9 @@ export function deviceHeaders(request: Request) {
   }
 }
 
-/** 426 bila versi aplikasi di bawah MOBILE_MIN_VERSION; 503 saat mode perawatan. */
-export function versionGate(request: Request): Response | null {
-  const cfg = mobileConfig()
+/** 426 bila versi aplikasi di bawah versi minimum; 503 saat mode perawatan (diatur di Kontrol Fitur). */
+export async function versionGate(request: Request): Promise<Response | null> {
+  const cfg = await getMobileConfig()
   if (cfg.maintenance) return error(503, "MAINTENANCE", cfg.message ?? "Aplikasi sedang dalam perawatan. Coba lagi nanti.")
   if (cfg.minVersion && versionLess(deviceHeaders(request).appVersion, cfg.minVersion)) {
     return error(426, "UPGRADE_REQUIRED", "Versi aplikasi sudah tidak didukung. Perbarui aplikasi untuk melanjutkan.", { minVersion: cfg.minVersion, storeUrl: cfg.storeUrl })
@@ -63,7 +64,7 @@ export async function authenticate(
   opts: { roles?: Role[]; versionGate?: boolean; allowPasswordChange?: boolean } = {}
 ): Promise<MobileContext | Response> {
   if (opts.versionGate !== false) {
-    const gate = versionGate(request)
+    const gate = await versionGate(request)
     if (gate) return gate
   }
   const user = await mobileUserFrom(request)

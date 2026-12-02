@@ -12,6 +12,10 @@ import { FEATURES, featureEligible, isFeatureKey, TOGGLEABLE_ROLES, type Feature
 import { fail, ok, type ActionResult } from "@/lib/action-result"
 import { parseNetwork, parseNetworkList } from "@/lib/network/cidr"
 import { getNetworkSettings, invalidateNetworkSettings, MULTIPLIER_RANGE, NETWORK_SETTING_KEY } from "@/lib/network/trusted"
+import { isHttpUrl, MOBILE_LIMITS, normalizeMobileSettings, parseVersion, versionLess } from "@/lib/mobile/version"
+import { credentialsKey, encryptSecret, MAX_CREDENTIALS_BYTES, parseServiceAccount } from "@/lib/mobile/fcm-credentials"
+import { FCM_SETTING_KEY, fcmSecret, getFcmCredentials, getMobileSettingsState, invalidateMobileSettings, MOBILE_SETTING_KEY, type StoredFcm } from "@/lib/mobile/settings"
+import { verifyFcmCredentials } from "@/lib/mobile/push"
 
 const roleSchema = z.enum(TOGGLEABLE_ROLES)
 
@@ -112,4 +116,87 @@ export async function saveTrustedNetworks(_prev: ActionResult, formData: FormDat
   await audit("TRUSTED_NETWORKS_CHANGED", { userId: actor.id, entity: "SiteSetting", entityId: NETWORK_SETTING_KEY, severity: "WARNING", metadata: { before, after: value } })
   refresh()
   return ok(networks.length ? `${networks.length} jaringan tepercaya disimpan (batas per IP ×${multiplier}).` : "Daftar jaringan tepercaya dikosongkan; semua IP memakai batas bawaan.")
+}
+
+// ---------------------------------------------------------------------------
+// Aplikasi mobile: force update, mode perawatan, kredensial notifikasi (FCM)
+// ---------------------------------------------------------------------------
+
+export async function saveMobileSettings(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
+  const actor = await requireRole("SUPER_ADMIN")
+  const text = (key: string) => String(formData.get(key) ?? "").trim()
+  const input = {
+    minVersion: text("minVersion"),
+    latestVersion: text("latestVersion"),
+    androidUrl: text("androidUrl"),
+    iosUrl: text("iosUrl"),
+    maintenance: formData.get("maintenance") === "on",
+    message: text("message"),
+  }
+  const errors: Record<string, string> = {}
+  for (const key of ["minVersion", "latestVersion"] as const)
+    if (input[key] && (input[key].length > MOBILE_LIMITS.version || !parseVersion(input[key]))) errors[key] = "Format versi: angka.angka.angka, mis. 1.4.2"
+  if (!errors.minVersion && !errors.latestVersion && input.minVersion && input.latestVersion && versionLess(input.latestVersion, input.minVersion))
+    errors.latestVersion = "Versi terbaru tidak boleh lebih lama dari versi minimum"
+  for (const key of ["androidUrl", "iosUrl"] as const)
+    if (input[key] && (input[key].length > MOBILE_LIMITS.url || !isHttpUrl(input[key]))) errors[key] = "Isi tautan lengkap yang diawali https://"
+  if (input.message.length > MOBILE_LIMITS.message) errors.message = `Maksimal ${MOBILE_LIMITS.message} karakter`
+  if (Object.keys(errors).length) return fail("Periksa kembali isian yang ditandai.", errors)
+
+  const before = (await getMobileSettingsState()).config
+  const value = normalizeMobileSettings(input)
+  await db.siteSetting.upsert({ where: { key: MOBILE_SETTING_KEY }, create: { key: MOBILE_SETTING_KEY, value }, update: { value } })
+  invalidateMobileSettings()
+  const risky = value.maintenance !== before.maintenance || value.minVersion !== before.minVersion
+  await audit("MOBILE_SETTINGS_CHANGED", { userId: actor.id, entity: "SiteSetting", entityId: MOBILE_SETTING_KEY, severity: risky ? "WARNING" : "INFO", metadata: { before, after: value } })
+  refresh()
+  return ok(value.maintenance ? "Disimpan. Mode perawatan AKTIF: aplikasi mobile menolak permintaan baru." : "Pengaturan aplikasi mobile disimpan.")
+}
+
+export async function saveFcmCredentials(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
+  const actor = await requireRole("SUPER_ADMIN")
+  const file = formData.get("credentials")
+  if (!(file instanceof File) || file.size === 0) return fail("Pilih berkas service account JSON.", { credentials: "Belum ada berkas yang dipilih" })
+  if (file.size > MAX_CREDENTIALS_BYTES) return fail("Periksa kembali isian yang ditandai.", { credentials: "Berkas terlalu besar untuk sebuah service account JSON" })
+  const parsed = parseServiceAccount(await file.text())
+  if (!parsed.ok) return fail("Periksa kembali isian yang ditandai.", { credentials: parsed.error })
+  const secret = fcmSecret()
+  if (!secret) return fail("AUTH_SECRET server belum diisi, kredensial tidak dapat dienkripsi.")
+
+  const value: StoredFcm = {
+    box: encryptSecret(parsed.json, credentialsKey(secret)),
+    projectId: parsed.account.project_id,
+    clientEmail: parsed.account.client_email,
+    savedAt: new Date().toISOString(),
+  }
+  await db.siteSetting.upsert({ where: { key: FCM_SETTING_KEY }, create: { key: FCM_SETTING_KEY, value }, update: { value } })
+  invalidateMobileSettings()
+  await audit("FCM_CREDENTIALS_CHANGED", {
+    userId: actor.id,
+    entity: "SiteSetting",
+    entityId: FCM_SETTING_KEY,
+    severity: "WARNING",
+    metadata: { projectId: value.projectId, clientEmail: value.clientEmail },
+  })
+  refresh()
+  return ok(`Kredensial Firebase proyek ${value.projectId} disimpan. Gunakan “Uji koneksi” untuk memastikan Firebase menerimanya.`)
+}
+
+export async function removeFcmCredentials(): Promise<ActionResult> {
+  const actor = await requireRole("SUPER_ADMIN")
+  const { count } = await db.siteSetting.deleteMany({ where: { key: FCM_SETTING_KEY } })
+  if (!count) return fail("Tidak ada kredensial yang diunggah dari halaman ini.")
+  invalidateMobileSettings()
+  await audit("FCM_CREDENTIALS_REMOVED", { userId: actor.id, entity: "SiteSetting", entityId: FCM_SETTING_KEY, severity: "WARNING" })
+  refresh()
+  const { fcm } = await getMobileSettingsState()
+  return ok(fcm.source === "env" ? "Kredensial dihapus. Server kembali memakai FCM_CREDENTIALS dari env." : "Kredensial dihapus. Notifikasi push nonaktif.")
+}
+
+export async function testFcmCredentials(): Promise<ActionResult> {
+  await requireRole("SUPER_ADMIN")
+  const creds = await getFcmCredentials()
+  if (!creds) return fail("Belum ada kredensial Firebase yang dapat dipakai.")
+  const problem = await verifyFcmCredentials(creds.json)
+  return problem ? fail(`Firebase menolak kredensial ini — ${problem}`) : ok("Terhubung: Firebase menerima kredensial ini (uji tanpa mengirim notifikasi).")
 }

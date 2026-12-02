@@ -59,8 +59,8 @@ Urutan dampak terbesar:
 2. **Jalankan 2 proses Next.js** di belakang nginx (memakai semua inti CPU).
    Catatan: cache soal & rate limit saat ini di memori per proses; dengan 2 proses
    tetap aman (cache punya TTL 30 detik), rate limit menjadi per proses.
-3. ✅ Ruang tunggu: cek status ringan  (PR #11, dideploy 2 Desember 2026).
-4. ✅ Pengumpulan akhir: coba ulang otomatis berjeda + jitter (, PR #11).
+3. ✅ Ruang tunggu: cek status ringan `GET /api/v1/sesi/[id]/status` (PR #11, dideploy 2 Desember 2026).
+4. ✅ Pengumpulan akhir: coba ulang otomatis berjeda + jitter (`src/lib/exam/submit-retry.ts`, PR #11).
 
 ### ⏳ Tahap 5: Uji beban (membuktikan angka)
 

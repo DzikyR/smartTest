@@ -17,6 +17,7 @@ const ATTEMPT_SELECT = {
   lastSavedAt: true,
   extraMinutes: true,
   leaveCount: true,
+  multiScreenAt: true,
   answers: true,
   score: true,
   isLate: true,
@@ -89,6 +90,7 @@ export async function loadLiveMonitoring() {
         lastSeenAgo: now - lastSeen,
         answered: countAnswered(a.answers),
         leaveCount: a.leaveCount,
+        multiScreen: a.multiScreenAt !== null,
         score: a.score,
         isLate: a.isLate,
         autoLeave: a.autoSubmitReason === "LEAVE_LIMIT",
@@ -110,7 +112,7 @@ export async function loadLiveMonitoring() {
         lambat: by("lambat"),
         putus: by("putus"),
         habis: by("habis"),
-        violations: mine.filter((r) => r.leaveCount > 0).length,
+        violations: mine.filter((r) => r.leaveCount > 0 || r.multiScreen).length,
         finished: doneByExam.get(exam.id) ?? 0,
       }
     })

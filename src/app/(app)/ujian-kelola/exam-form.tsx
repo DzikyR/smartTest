@@ -36,6 +36,7 @@ export type ExamDefaults = {
   blockCopyPaste: boolean
   lockDevice: boolean
   maxLeaves: number | null
+  blockMultiScreen: boolean
   allowedIps: string | null
   requireSeb: boolean
   sebConfigKeys: string | null
@@ -244,6 +245,12 @@ export function ExamForm({
           <div className="grid gap-2 sm:grid-cols-2">
             <Checkbox name="requireFullscreen" label="Wajib layar penuh (laptop/PC)" defaultChecked={defaults?.requireFullscreen ?? true} />
             <Checkbox name="blockCopyPaste" label="Blokir salin, tempel & klik kanan" defaultChecked={defaults?.blockCopyPaste ?? true} />
+            <Checkbox
+              name="blockMultiScreen"
+              label="Tolak monitor ganda (laptop/PC)"
+              hint="Soal ditutup selama layar diperluas ke monitor/proyektor lain (Windows + P → Extend). Terdeteksi di Chrome/Edge."
+              defaultChecked={defaults?.blockMultiScreen ?? true}
+            />
             <Checkbox name="lockDevice" label="Kunci ke satu perangkat" hint="Pengawas dapat mereset bila peserta berganti perangkat." defaultChecked={defaults?.lockDevice ?? true} />
             <Checkbox
               name="requireSeb"

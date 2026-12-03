@@ -57,12 +57,12 @@ const K = "ujian-kelola/actions", B = "bank-soal/actions", P = "(app)/ujian/acti
     check("Dosen membuka /admin/pengguna → dialihkan", await redirected(res), res.status)
 
     // ---------- Dosen: buat ujian (durasi diatur dosen) ----------
-    const examForm = { subjectId: algo.id, title: "E2E Kuis Struktur Data", kind: "KUIS", durationMinutes: 30, maxAttempts: 1, questionsPerPage: 5, token: "abc12", lockDevice: "on", maxLeaves: 5, shuffleQuestions: "on", groupId: ifa.id }
+    const examForm = { subjectId: algo.id, title: "E2E Kuis Struktur Data", kind: "KUIS", durationMinutes: 30, maxAttempts: 1, questionsPerPage: 5, token: "abc12", lockDevice: "on", maxLeaves: 5, blockMultiScreen: "on", shuffleQuestions: "on", groupId: ifa.id }
     r = await act(rina, "/ujian-kelola/baru", K, "createExam", [PREV, form({ ...examForm, durationMinutes: 0 })])
     check("Durasi 0 menit → ditolak", r?.ok === false && !!r.fieldErrors?.durationMinutes, JSON.stringify(r))
     await act(rina, "/ujian-kelola/baru", K, "createExam", [PREV, form(examForm)])
     const exam = await one(`select * from exams where title='E2E Kuis Struktur Data'`)
-    check("Ujian dibuat: durasi 30 mnt, 5 soal/halaman, token huruf besar, kelompok IF-1A", exam && exam.durationMinutes === 30 && exam.questionsPerPage === 5 && exam.token === "ABC12" && !!(await one(`select 1 from exam_groups where "examId"=$1`, [exam.id])))
+    check("Ujian dibuat: durasi 30 mnt, 5 soal/halaman, token huruf besar, kelompok IF-1A", exam && exam.durationMinutes === 30 && exam.questionsPerPage === 5 && exam.token === "ABC12" && exam.blockMultiScreen === true && !!(await one(`select 1 from exam_groups where "examId"=$1`, [exam.id])))
     r = await act(budi, `/ujian-kelola/${exam.id}`, K, "setExamPublished", [exam.id, true])
     check("Dosen bukan pengelola mata uji → tidak bisa mengelola ujian", r?.ok === false)
     r = await act(rina, `/ujian-kelola/${exam.id}`, K, "setExamPublished", [exam.id, true])
@@ -165,6 +165,13 @@ const K = "ujian-kelola/actions", B = "bank-soal/actions", P = "(app)/ujian/acti
     r = await act(p1, T(exam.id), P, "saveProgress", [attempt.id, answers, [], 1])
     const firstDeadline = r?.data?.deadline
     check("Simpan otomatis", r?.ok && !!r.data?.savedAt, JSON.stringify(r))
+    let msAt = (await one(`select "multiScreenAt" from attempts where id=$1`, [attempt.id])).multiScreenAt
+    check("Tanpa laporan monitor ganda → tidak tercatat", msAt === null)
+    const msSave = await act(p1, T(exam.id), P, "saveProgress", [attempt.id, answers, [], 1, undefined, true])
+    msAt = (await one(`select "multiScreenAt" from attempts where id=$1`, [attempt.id])).multiScreenAt
+    await act(p1, T(exam.id), P, "saveProgress", [attempt.id, answers, [], 1, undefined, true])
+    const msAt2 = (await one(`select "multiScreenAt" from attempts where id=$1`, [attempt.id])).multiScreenAt
+    check("Monitor ganda dilaporkan → waktu pertama tercatat & tidak tertimpa", msSave?.ok && msAt instanceof Date && msAt2?.getTime() === msAt.getTime(), JSON.stringify({ msSave, msAt, msAt2 }))
 
     // Tambah waktu oleh pengawas → batas waktu di klien ikut bertambah
     r = await act(rina, `/ujian-kelola/${exam.id}`, K, "extendTime", [attempt.id, PREV, form({ minutes: 10 })])
@@ -199,6 +206,9 @@ const K = "ujian-kelola/actions", B = "bank-soal/actions", P = "(app)/ujian/acti
     res = await get(rina, `/ujian-kelola/${exam.id}/ekspor`)
     const xl = new ExcelJS.Workbook(); await xl.xlsx.load(await res.arrayBuffer())
     const rowsText = []; xl.getWorksheet("Nilai").eachRow((row) => rowsText.push(row.values.join("|")))
+    const msPage = await html(rina, `/ujian-kelola/${exam.id}/koreksi/${attempt.id}`)
+    const msTab = await html(rina, `/ujian-kelola/${exam.id}?tab=peserta`)
+    check("Monitor ganda tampil di tab peserta, halaman koreksi & ekspor", msTab.includes("2 monitor") && msPage.includes("Monitor ganda") && rowsText.some((t) => t.includes("Monitor ganda")) && rowsText.some((t) => t.includes("2401001") && t.includes("Ya")), rowsText.slice(3, 5).join(" / "))
     check("Ekspor Excel: sheet Nilai berisi peserta & nilai 90", res.status === 200 && rowsText.some((t) => t.includes("2401001") && t.includes("90")) && !!xl.getWorksheet("Analisis Butir"), rowsText.slice(0, 6).join(" / "))
     res = await get(p1, `/ujian-kelola/${exam.id}/ekspor`)
     check("Ekspor oleh peserta → ditolak", res.status !== 200)

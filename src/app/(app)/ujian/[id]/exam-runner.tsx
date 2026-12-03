@@ -15,6 +15,7 @@ import {
   LayoutGrid,
   Loader2,
   Maximize,
+  MonitorX,
   Minus,
   Plus,
   ScrollText,
@@ -24,6 +25,7 @@ import { toast } from "sonner"
 import type { ActionResult } from "@/lib/action-result"
 import type { QuizAnswers } from "@/lib/exam/grading"
 import type { ExamRule } from "@/lib/exam/rules"
+import { AWAY_INITIAL, FOCUS_POLL_MS, FILE_PICKER_MAX_MS, screenExtended, stepAway } from "@/lib/exam/focus-guard"
 import { classifySubmit, retryDelayMs, SUBMIT_RETRY } from "@/lib/exam/submit-retry"
 import { cn } from "@/lib/utils"
 import { ExamRulesList } from "@/components/exam/exam-rules"
@@ -43,7 +45,7 @@ type Question = {
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: Date } | { kind: "error"; message: string }
 
-export type ExamSecurity = { requireFullscreen: boolean; blockCopyPaste: boolean; maxLeaves: number | null }
+export type ExamSecurity = { requireFullscreen: boolean; blockCopyPaste: boolean; maxLeaves: number | null; blockMultiScreen?: boolean }
 
 const TF_OPTIONS = [
   { id: "true", text: "Benar" },
@@ -120,7 +122,7 @@ export function ExamRunner({
   initialDeadline: number
   /** false = tanpa batas durasi (penghitung disembunyikan kecuali jadwal tutup < 1 jam) */
   timed: boolean
-  saveAction: (answers: QuizAnswers, flagged: string[], leaveCount: number, sebHash?: string) => Promise<ActionResult<{ savedAt: string; terminated?: boolean; deadline?: number }>>
+  saveAction: (answers: QuizAnswers, flagged: string[], leaveCount: number, sebHash?: string, multiScreen?: boolean) => Promise<ActionResult<{ savedAt: string; terminated?: boolean; deadline?: number }>>
   submitAction: (answers: QuizAnswers, flagged: string[], sebHash?: string) => Promise<ActionResult<{ score: number | null }>>
   security: ExamSecurity
   rules: ExamRule[]
@@ -139,12 +141,15 @@ export function ExamRunner({
   const [panelOpen, setPanelOpen] = useState(false)
   const [violations, setViolations] = useState(initialLeaveCount)
   const [fullscreenNeeded, setFullscreenNeeded] = useState(false)
+  const [multiScreen, setMultiScreen] = useState(false)
   const [pending, startTransition] = useTransition()
 
   const submitted = useRef(false)
   const dirty = useRef(false)
   const leaves = useRef(initialLeaveCount)
   const lastViolation = useRef(0)
+  // Monitor ganda terdeteksi dan belum terlapor ke server.
+  const multiScreenPending = useRef(false)
   // Halaman sedang dimuat ulang/ditutup (mis. koneksi putus-nyambung): keluar layar penuh & "hidden" bukan pelanggaran.
   const unloading = useRef(false)
   const latest = useRef({ answers: initialAnswers, flagged: initialFlagged })
@@ -177,7 +182,9 @@ export function ExamRunner({
     setSave({ kind: "saving" })
     let result: Awaited<ReturnType<typeof saveAction>>
     try {
-      result = await saveAction(latest.current.answers, latest.current.flagged, leaves.current, sebJsHash())
+      const reportMulti = multiScreenPending.current
+      result = await saveAction(latest.current.answers, latest.current.flagged, leaves.current, sebJsHash(), reportMulti || undefined)
+      if (result.ok && reportMulti) multiScreenPending.current = false
     } catch {
       // Koneksi putus / server sibuk: jawaban tetap di perangkat, simpan berkala mencoba lagi.
       dirty.current = true
@@ -249,14 +256,37 @@ export function ExamRunner({
     const onPageShow = () => {
       unloading.current = false // kembali dari back-forward cache
     }
-    const onVisibility = () => {
-      if (submitted.current || unloading.current) return
-      if (document.visibilityState === "hidden") recordViolation()
-      else {
+    // Tab tersembunyi ATAU jendela ujian tidak fokus (mis. mengklik aplikasi di monitor kedua
+    // sementara ujian tetap tampil layar penuh di monitor pertama) = meninggalkan ujian.
+    let away = AWAY_INITIAL
+    // Dialog pilih berkas (unggah jawaban) mengambil fokus jendela; itu bukan meninggalkan ujian.
+    let pickerUntil = 0
+    const sample = () => {
+      if (submitted.current || unloading.current) {
+        away = AWAY_INITIAL
+        return
+      }
+      const now = Date.now()
+      const visible = document.visibilityState !== "hidden"
+      const focused = document.hasFocus() || now < pickerUntil
+      const step = stepAway(away, { visible, focused, now })
+      away = step.state
+      if (step.count) recordViolation()
+      if (step.returned) {
         const limit = security.maxLeaves ? ` Batas: ${security.maxLeaves}× — setelah itu ujian dikumpulkan otomatis.` : ""
         toast.warning(`Anda meninggalkan halaman ujian (${leaves.current}×). Aktivitas ini tercatat dan dapat dilihat pengawas.${limit}`)
       }
     }
+    const onVisibility = () => sample()
+    const onFocus = () => {
+      pickerUntil = 0
+      sample()
+    }
+    const onClick = (e: MouseEvent) => {
+      const t = e.target
+      if (t instanceof HTMLInputElement && t.type === "file") pickerUntil = Date.now() + FILE_PICKER_MAX_MS
+    }
+    const poll = setInterval(sample, FOCUS_POLL_MS)
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (submitted.current) return
       e.preventDefault()
@@ -265,12 +295,19 @@ export function ExamRunner({
       cancelTimer = setTimeout(() => (unloading.current = false), UNLOAD_CANCEL_MS)
     }
     document.addEventListener("visibilitychange", onVisibility)
+    document.addEventListener("click", onClick, true)
+    window.addEventListener("blur", sample)
+    window.addEventListener("focus", onFocus)
     window.addEventListener("beforeunload", onBeforeUnload)
     window.addEventListener("pagehide", onPageHide)
     window.addEventListener("pageshow", onPageShow)
     return () => {
       clearTimeout(cancelTimer)
+      clearInterval(poll)
       document.removeEventListener("visibilitychange", onVisibility)
+      document.removeEventListener("click", onClick, true)
+      window.removeEventListener("blur", sample)
+      window.removeEventListener("focus", onFocus)
       window.removeEventListener("beforeunload", onBeforeUnload)
       window.removeEventListener("pagehide", onPageHide)
       window.removeEventListener("pageshow", onPageShow)
@@ -290,6 +327,35 @@ export function ExamRunner({
     document.addEventListener("fullscreenchange", onChange)
     return () => document.removeEventListener("fullscreenchange", onChange)
   }, [security.requireFullscreen, recordViolation])
+
+  // Tolak monitor ganda: selama desktop diperluas ke layar lain, soal ditutup. Terdeteksi saat ujian
+  // berjalan = pelanggaran; sudah diperluas sejak halaman dibuka hanya dicatat (soal tetap ditutup).
+  useEffect(() => {
+    if (!security.blockMultiScreen) return
+    let previous: boolean | undefined
+    const check = () => {
+      const extended = screenExtended(window.screen as unknown as { isExtended?: unknown })
+      if (extended === undefined || submitted.current) return
+      setMultiScreen(extended)
+      if (extended && previous !== true) {
+        multiScreenPending.current = true
+        if (previous === false) recordViolation()
+        else {
+          dirty.current = true
+          void saveNow()
+        }
+      }
+      previous = extended
+    }
+    check()
+    const scr = window.screen as Screen & EventTarget
+    scr.addEventListener?.("change", check)
+    const poll = setInterval(check, 2000)
+    return () => {
+      clearInterval(poll)
+      scr.removeEventListener?.("change", check)
+    }
+  }, [security.blockMultiScreen, recordViolation, saveNow])
 
   const enterFullscreen = () => {
     document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => toast.error("Browser menolak layar penuh. Coba tekan F11."))
@@ -519,6 +585,24 @@ export function ExamRunner({
             <Button onClick={enterFullscreen} size="lg" className="rounded-xl">
               <Maximize aria-hidden /> Masuk layar penuh
             </Button>
+          </div>
+        </div>
+      )}
+
+      {multiScreen && !fullscreenNeeded && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 p-4 backdrop-blur-md" role="alertdialog" aria-modal aria-labelledby="ms-title">
+          <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+            <span className="flex size-16 items-center justify-center rounded-2xl bg-tint-rose text-tint-rose-fg">
+              <MonitorX className="size-8" aria-hidden />
+            </span>
+            <h2 id="ms-title" className="text-lg font-semibold">
+              Monitor ganda terdeteksi
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Ujian ini hanya boleh dikerjakan dengan satu layar. Lepaskan monitor/proyektor tambahan, atau tekan{" "}
+              <kbd className="rounded border px-1 font-mono text-xs">Windows + P</kbd> lalu pilih <b>PC screen only</b> atau <b>Duplicate</b>. Soal
+              tampil kembali otomatis. Kejadian ini tercatat dan dapat dilihat pengawas.
+            </p>
           </div>
         </div>
       )}

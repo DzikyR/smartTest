@@ -23,7 +23,7 @@ export async function GET(_request: Request, { params }: RouteContext<"/ujian-ke
   ws.addRow([`${examLabel(exam)} — ${exam.title}`]).font = { bold: true, size: 13 }
   ws.addRow([`${subjectLabel(exam.subject, exam.groups.map((g) => g.group.name))} · durasi ${exam.durationMinutes} menit`])
   ws.addRow([])
-  const header = ws.addRow(["No", "Nama", "Username/NIM", "Email", "Status", "Percobaan", "Nilai terbaik", ...(exam.passingScore !== null ? ["Lulus"] : []), "Keluar halaman", "Dikumpulkan", "Terlambat"])
+  const header = ws.addRow(["No", "Nama", "Username/NIM", "Email", "Status", "Percobaan", "Nilai terbaik", ...(exam.passingScore !== null ? ["Lulus"] : []), "Keluar halaman", "Monitor ganda", "Dikumpulkan", "Terlambat"])
   header.font = { bold: true, color: { argb: "FFFFFFFF" } }
   header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF5B4FE9" } }
   report.rows.forEach((r, i) => {
@@ -38,11 +38,12 @@ export async function GET(_request: Request, { params }: RouteContext<"/ujian-ke
       r.best ?? "",
       ...(exam.passingScore !== null ? [r.passed === null ? "" : r.passed ? "Ya" : "Tidak"] : []),
       r.leaveCount,
+      r.multiScreen ? "Ya" : "",
       r.latest ? formatDateTime(r.latest.submittedAt) : "",
       r.latest?.isLate ? "Ya" : "",
     ])
   })
-  ws.columns.forEach((c, i) => (c.width = [5, 30, 16, 30, 18, 10, 12, 8, 14, 20][i] ?? 14))
+  ws.columns.forEach((c, i) => (c.width = [5, 30, 16, 30, 18, 10, 12, 8, 14, 14, 20][i] ?? 14))
 
   const items = wb.addWorksheet("Analisis Butir")
   const ih = items.addRow(["No", "Soal", "Jenis", "Poin", "Jawaban masuk", "% poin penuh"])

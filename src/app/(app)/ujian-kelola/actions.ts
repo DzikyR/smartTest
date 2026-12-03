@@ -66,6 +66,7 @@ const examSchema = z
     blockCopyPaste: checkbox,
     lockDevice: checkbox,
     maxLeaves: optionalNumber(1, 50, "Batas pelanggaran"),
+    blockMultiScreen: checkbox,
     allowedIps: optionalText(2000),
     requireSeb: checkbox,
     sebConfigKeys: optionalText(2000),
@@ -219,6 +220,7 @@ export async function duplicateExam(examId: string): Promise<ActionResult<{ href
     blockCopyPaste: exam.blockCopyPaste,
     lockDevice: exam.lockDevice,
     maxLeaves: exam.maxLeaves,
+    blockMultiScreen: exam.blockMultiScreen,
     allowedIps: exam.allowedIps,
     requireSeb: exam.requireSeb,
     sebConfigKeys: exam.sebConfigKeys,
@@ -420,7 +422,7 @@ export async function reopenAttempt(attemptId: string): Promise<ActionResult> {
       deviceTokenHash: null,
       // Tab peserta yang masih terbuka mengirim hitungan lamanya; hanya percobaan selesai yang aman dinolkan.
       ...(finished
-        ? { submittedAt: null, gradedAt: null, gradedById: null, score: null, questionScores: Prisma.DbNull, feedback: null, autoSubmitReason: null, isLate: false, leaveCount: 0 }
+        ? { submittedAt: null, gradedAt: null, gradedById: null, score: null, questionScores: Prisma.DbNull, feedback: null, autoSubmitReason: null, isLate: false, leaveCount: 0, multiScreenAt: null }
         : {}),
     },
   })

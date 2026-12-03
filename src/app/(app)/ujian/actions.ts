@@ -49,7 +49,7 @@ const flaggedSchema = z.array(z.string().max(40)).max(500)
 async function ownRunning(user: CurrentUser, attemptId: string) {
   const attempt = await db.attempt.findFirst({
     where: { id: attemptId, userId: user.id, status: "IN_PROGRESS" },
-    select: { id: true, examId: true, startedAt: true, extraMinutes: true, leaveCount: true, deviceTokenHash: true },
+    select: { id: true, examId: true, startedAt: true, extraMinutes: true, leaveCount: true, multiScreenAt: true, deviceTokenHash: true },
   })
   if (!attempt) return null
   const exam = await getParticipantExam(user, attempt.examId)
@@ -64,13 +64,17 @@ async function guard(found: NonNullable<Awaited<ReturnType<typeof ownRunning>>>,
   return null
 }
 
-/** Simpan otomatis (berkala dari klien). Ditolak setelah batas waktu sehingga jawaban tersimpan selalu dari dalam waktu. */
+/**
+ * Simpan otomatis (berkala dari klien). Ditolak setelah batas waktu sehingga jawaban tersimpan selalu dari dalam waktu.
+ * `multiScreen` = browser melaporkan monitor ganda (layar diperluas) sejak simpan terakhir; waktu pertama dicatat.
+ */
 export async function saveProgress(
   attemptId: string,
   rawAnswers: QuizAnswers,
   rawFlagged: string[],
   leaveCount: number,
-  sebHash?: string
+  sebHash?: string,
+  multiScreen?: boolean
 ): Promise<ActionResult<{ savedAt: string; terminated?: boolean; deadline?: number }>> {
   const user = await requireRole("PESERTA")
   if (!rateLimit(`autosave:${user.id}`, 60, 60_000).ok) return fail("Terlalu sering menyimpan. Jawaban tetap tersimpan di perangkat.")
@@ -90,7 +94,13 @@ export async function saveProgress(
   const savedAt = new Date()
   const updated = await db.attempt.updateMany({
     where: { id: attempt.id, status: "IN_PROGRESS" },
-    data: { answers: sanitizeAnswers(answers.data, valid), flagged: flagged.data.filter((id) => valid.has(id)), leaveCount: leaves, lastSavedAt: savedAt },
+    data: {
+      answers: sanitizeAnswers(answers.data, valid),
+      flagged: flagged.data.filter((id) => valid.has(id)),
+      leaveCount: leaves,
+      lastSavedAt: savedAt,
+      ...(multiScreen === true && !attempt.multiScreenAt ? { multiScreenAt: savedAt } : {}),
+    },
   })
   if (updated.count === 0) return fail(SUBMIT_MSG.done)
 

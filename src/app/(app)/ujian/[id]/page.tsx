@@ -68,7 +68,7 @@ export default async function TakeExamPage({ params }: PageProps<"/ujian/[id]">)
         timed={exam.timed}
         saveAction={saveProgress.bind(null, running.id)}
         submitAction={submitExam.bind(null, running.id)}
-        security={{ requireFullscreen: exam.requireFullscreen, blockCopyPaste: exam.blockCopyPaste, maxLeaves: exam.maxLeaves }}
+        security={{ requireFullscreen: exam.requireFullscreen, blockCopyPaste: exam.blockCopyPaste, maxLeaves: exam.maxLeaves, blockMultiScreen: exam.blockMultiScreen }}
         rules={rules}
       />
     )

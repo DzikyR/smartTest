@@ -199,6 +199,7 @@ function SummaryTab({ exam, questions, report }: { exam: Exam; questions: number
     exam.requireSeb && "Safe Exam Browser",
     exam.requireFullscreen && "Layar penuh",
     exam.blockCopyPaste && "Blokir salin/tempel",
+    exam.blockMultiScreen && "1 monitor",
     exam.lockDevice && "1 perangkat",
     exam.maxLeaves && `Maks. ${exam.maxLeaves}× keluar`,
     exam.allowedIps && `Jaringan: ${parseIpList(exam.allowedIps).rules.length} aturan`,
@@ -532,7 +533,7 @@ function ParticipantsTab({ exam, report }: { exam: Exam; report: Report }) {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {report.rows.map(({ user, running, latest, best, leaveCount }) => (
+                {report.rows.map(({ user, running, latest, best, leaveCount, multiScreen }) => (
                   <tr key={user.id}>
                     <td className="px-5 py-3">
                       <span className="block font-medium">{user.name}</span>
@@ -566,7 +567,10 @@ function ParticipantsTab({ exam, report }: { exam: Exam; report: Report }) {
                         "—"
                       )}
                     </td>
-                    <td className="px-3 py-3">{leaveCount > 0 ? <span className="rounded-full bg-tint-rose px-2 py-0.5 text-xs font-semibold text-tint-rose-fg">{leaveCount}×</span> : <span className="text-xs text-muted-foreground">—</span>}</td>
+                    <td className="px-3 py-3">
+                      {leaveCount > 0 ? <span className="rounded-full bg-tint-rose px-2 py-0.5 text-xs font-semibold text-tint-rose-fg">{leaveCount}×</span> : !multiScreen && <span className="text-xs text-muted-foreground">—</span>}
+                      {multiScreen && <span className="ml-1 rounded-full bg-tint-rose px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-tint-rose-fg" title="Browser melaporkan layar diperluas ke monitor lain">2 monitor</span>}
+                    </td>
                     <td className="px-3 py-3 font-semibold tabular-nums">{best ?? "—"}</td>
                     <td className="px-5 py-3">
                       <div className="flex justify-end gap-1">

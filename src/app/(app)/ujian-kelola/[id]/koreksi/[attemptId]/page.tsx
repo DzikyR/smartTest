@@ -55,6 +55,7 @@ export default async function GradeAttemptPage({ params }: PageProps<"/ujian-kel
             <span className="font-mono">{attempt.user.username ?? attempt.user.email}</span>· percobaan {attempt.attemptNo} · {formatDateTime(attempt.submittedAt)}
             {attempt.status === "GRADED" ? <Badge>Nilai {attempt.score}</Badge> : <Badge variant="outline">Perlu dinilai</Badge>}
             {attempt.leaveCount > 0 && <Badge variant="destructive">Keluar halaman {attempt.leaveCount}×</Badge>}
+            {attempt.multiScreenAt && <Badge variant="destructive">Monitor ganda · {formatDateTime(attempt.multiScreenAt)}</Badge>}
             {attempt.autoSubmitReason && <Badge variant="outline">{REASON[attempt.autoSubmitReason] ?? attempt.autoSubmitReason}</Badge>}
           </span>
         }

@@ -344,6 +344,8 @@ model Exam {
   blockCopyPaste    Boolean   @default(false)
   lockDevice        Boolean   @default(false)
   maxLeaves         Int?
+  /// Tolak monitor ganda/layar diperluas (Window Management API, Chrome/Edge di laptop/PC)
+  blockMultiScreen  Boolean   @default(false)
   allowedIps        String?
   // --- Pengamanan tingkat 2 ---
   requireSeb        Boolean   @default(false)
@@ -448,6 +450,8 @@ model Attempt {
   score            Float?
   feedback         String?
   leaveCount       Int              @default(0)
+  /// Pertama kali browser peserta melaporkan monitor ganda (layar diperluas) selama ujian
+  multiScreenAt    DateTime?
   lastSavedAt      DateTime?
   deviceTokenHash  String?
   autoSubmitReason String?

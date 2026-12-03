@@ -10,6 +10,7 @@ const { autoGradeQuiz, quizPercent } = await import(src("exam/grading.ts"))
 const { reopenedStartedAt } = await import(src("exam/reopen.ts"))
 const cidr = await import(src("network/cidr.ts"))
 const sret = await import(src("exam/submit-retry.ts"))
+const fg = await import(src("exam/focus-guard.ts"))
 
 let pass = 0, fail = 0
 const check = (n: string, ok: boolean, x: unknown = "") => { ok ? pass++ : fail++; console.log(`${ok ? "PASS" : "FAIL"}  ${n}${!ok ? "  — " + JSON.stringify(x) : ""}`) }
@@ -29,6 +30,26 @@ const delays = [0, 1, 2, 3, 4, 9].map((n) => [sret.retryDelayMs(n, 0), sret.retr
 check("retryDelayMs: membesar 1–2, 2–4, 4–8, 8–16 dtk, lalu tertahan 15–30 dtk", JSON.stringify(delays) === JSON.stringify([[1000, 2000], [2000, 4000], [4000, 8000], [8000, 16000], [15000, 30000], [15000, 30000]]), delays)
 const spread = new Set(Array.from({ length: 50 }, () => sret.retryDelayMs(2)))
 check("retryDelayMs: acak (peserta tidak mencoba ulang serentak) & dalam rentang", spread.size > 10 && [...spread].every((d) => d >= 4000 && d <= 8000))
+
+// ---- Deteksi meninggalkan ujian: tab tersembunyi / jendela tidak fokus (monitor kedua) ----
+{
+  const run = (samples: { visible: boolean; focused: boolean; now: number }[]) => {
+    let st = fg.AWAY_INITIAL, counts = 0, returns = 0
+    for (const x of samples) { const r = fg.stepAway(st, x); st = r.state; counts += +r.count; returns += +r.returned }
+    return { counts, returns, away: st.away }
+  }
+  const V = (focused: boolean, now: number) => ({ visible: true, focused, now })
+  check("Fokus: klik aplikasi di monitor kedua (tab tetap terlihat) > tenggang = 1 pelanggaran, lalu kembali",
+    JSON.stringify(run([V(true, 0), V(false, 100), V(false, 600), V(false, 1400), V(false, 5000), V(true, 6000)])) === JSON.stringify({ counts: 1, returns: 1, away: false }))
+  check("Fokus: hilang sesaat (< tenggang) tidak dihitung", run([V(false, 0), V(false, 800), V(true, 1000)]).counts === 0 && run([V(false, 0), V(true, 1000)]).returns === 0)
+  check("Tab tersembunyi langsung dihitung; tersembunyi lalu tidak fokus tetap satu episode",
+    JSON.stringify(run([{ visible: false, focused: false, now: 0 }, V(false, 3000), V(false, 9000), V(true, 9500)])) === JSON.stringify({ counts: 1, returns: 1, away: false }))
+  check("Dua episode terpisah = dua pelanggaran", run([V(false, 0), V(false, 2000), V(true, 2500), V(false, 4000), V(false, 6000), V(true, 7000)]).counts === 2)
+  check("screenExtended: Chrome/Edge true/false, browser lain tidak diketahui",
+    fg.screenExtended({ isExtended: true }) === true && fg.screenExtended({ isExtended: false }) === false && fg.screenExtended({}) === undefined && fg.screenExtended(null) === undefined)
+}
+const fsRules = examRules({ workType: "QUIZ", maxAttempts: 1, passingScore: null, token: null, dueAt: null, endAt: null, _count: { questions: 5 }, timed: true, durationMinutes: 60, requireFullscreen: true, blockCopyPaste: false, lockDevice: false, maxLeaves: 3, blockMultiScreen: true, allowedIps: null, requireSeb: false, rules: null } as never)
+check("Tata tertib: aturan satu monitor & klik jendela lain tercantum", JSON.stringify(fsRules).includes("Wajib satu monitor") && JSON.stringify(fsRules).includes("monitor kedua"), fsRules)
 
 // ---- Impor teks: mode bernomor (Word) & campuran ----
 const word = "Templat Soal SmartTest\n\nPetunjuk: hapus bagian ini\n\n1. Ibukota Indonesia adalah ...\n\nA. Bandung\n\n*B. Jakarta\n\nC. Surabaya\n\nKesulitan: Mudah\n\n2. Jelaskan konsep rekursi\n\ndengan contoh singkat.\n\nPoin: 10\n\n3. Python case-sensitive.\n\nKunci: Benar"

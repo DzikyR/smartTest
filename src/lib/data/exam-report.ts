@@ -45,6 +45,7 @@ export async function loadExamReport(exam: { id: string; openToAll: boolean; dur
         submittedAt: true,
         extraMinutes: true,
         leaveCount: true,
+        multiScreenAt: true,
         lastSavedAt: true,
         deviceTokenHash: true,
         autoSubmitReason: true,
@@ -78,6 +79,7 @@ export async function loadExamReport(exam: { id: string; openToAll: boolean; dur
       attempts: finals.length,
       best,
       leaveCount: Math.max(0, ...mine.map((a) => a.leaveCount)),
+      multiScreen: mine.some((a) => a.multiScreenAt !== null),
       passed: best !== null && exam.passingScore !== null ? best >= exam.passingScore : null,
     }
   })

@@ -24,6 +24,7 @@ export type RuleExam = {
   blockCopyPaste: boolean
   lockDevice: boolean
   maxLeaves: number | null
+  blockMultiScreen?: boolean
   allowedIps: string | null
   requireSeb: boolean
   rules: string | null
@@ -61,10 +62,12 @@ export function examRules(exam: RuleExam): ExamRule[] {
   sys.push("Jawaban tersimpan otomatis. Bila koneksi terputus, buka kembali halaman ujian untuk melanjutkan — waktu tetap berjalan.")
   sys.push("Saat waktu habis, jawaban dikumpulkan otomatis.")
   if (exam.requireFullscreen) sys.push("Wajib layar penuh (laptop/PC). Soal ditutup saat keluar dari layar penuh.")
+  if (exam.blockMultiScreen)
+    sys.push("Wajib satu monitor: lepaskan monitor/proyektor tambahan atau gunakan mode tampilan “Duplicate”/“PC screen only” (Windows + P). Monitor ganda terdeteksi → soal ditutup dan dicatat sebagai pelanggaran.")
   sys.push(
     exam.maxLeaves
-      ? `Keluar dari halaman/layar penuh ujian dicatat sebagai pelanggaran; setelah ${exam.maxLeaves}× jawaban dikumpulkan otomatis.`
-      : "Berpindah tab/aplikasi selama ujian tercatat dan dapat dilihat pengawas."
+      ? `Keluar dari halaman/layar penuh ujian atau mengklik jendela/aplikasi lain (termasuk di monitor kedua) dicatat sebagai pelanggaran; setelah ${exam.maxLeaves}× jawaban dikumpulkan otomatis.`
+      : "Berpindah tab/aplikasi atau mengklik jendela lain (termasuk di monitor kedua) selama ujian tercatat dan dapat dilihat pengawas."
   )
   if (exam.blockCopyPaste) sys.push("Salin, tempel, dan klik kanan dinonaktifkan.")
   if (exam.lockDevice) sys.push("Setelah dimulai, ujian hanya dapat dilanjutkan dari perangkat yang sama.")

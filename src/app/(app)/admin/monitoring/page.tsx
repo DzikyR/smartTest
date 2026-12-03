@@ -184,8 +184,13 @@ export default async function MonitoringPage({ searchParams }: PageProps<"/admin
                             <span className="rounded-full bg-tint-rose px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-tint-rose-fg tabular-nums">
                               {r.leaveCount}×{r.exam.maxLeaves ? ` / ${r.exam.maxLeaves}` : ""}
                             </span>
-                          ) : (
+                          ) : !r.multiScreen ? (
                             <span className="text-xs text-muted-foreground">—</span>
+                          ) : null}
+                          {r.multiScreen && (
+                            <span className="ml-1 rounded-full bg-tint-rose px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-tint-rose-fg" title="Browser melaporkan layar diperluas ke monitor lain">
+                              2 monitor
+                            </span>
                           )}
                         </td>
                         <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{r.score ?? "—"}</td>
